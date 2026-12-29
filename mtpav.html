@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenMTPAV</title>
+<style>
+  :root { --tumma:#071D49; --sininen:#608ECD; --koralli:#FF8D7E; --puna:#EAD8D6; --valko:#FFFFFF; --pinta:#0F2A63; --reuna:#2A4680; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:20px; background:var(--tumma); color:var(--valko); font:14px/1.4 system-ui,sans-serif; }
+  h1 { font-size:20px; margin:0; }
+  h2 { font-size:15px; margin:0 0 2px; }
+  p { margin:0 0 10px; color:var(--puna); }
+  header, .rivi { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  header { margin-bottom:14px; }
+  #tila { margin-right:auto; color:var(--puna); }
+  #tila.virhe { color:var(--tumma); background:var(--koralli); padding:4px 10px; border-radius:6px; font-weight:600; }
+  button { font:inherit; color:var(--valko); background:var(--pinta); border:1px solid var(--sininen); border-radius:6px; padding:6px 12px; cursor:pointer; }
+  button:hover { background:var(--reuna); }
+  button:disabled { opacity:.4; cursor:default; }
+  button.paa { background:var(--sininen); color:var(--tumma); font-weight:600; }
+  input[type=text] { font:inherit; color:var(--valko); background:transparent; border:1px solid var(--reuna); border-radius:6px; padding:4px 6px; min-width:0; }
+  input[type=text]:focus { border-color:var(--koralli); outline:none; }
+  section { margin-bottom:22px; }
+  .vieritys { overflow-x:auto; }
+  table { border-collapse:separate; border-spacing:3px; }
+  th { font-weight:600; text-align:left; }
+  th.num { text-align:center; font-size:12px; color:var(--puna); }
+  th input[type=text] { width:120px; }
+  thead th input[type=text] { width:90px; text-align:center; }
+  .ruutu { width:90px; height:38px; padding:0; touch-action:none; user-select:none; border-color:var(--reuna); }
+  .kanava { width:32px; height:32px; font-size:12px; }
+  .ruutu.paalla { background:var(--sininen); border-color:var(--sininen); color:var(--tumma); font-weight:700; }
+  .ruutu.silmukka { border:2px dashed var(--koralli); }
+  .numero { display:inline-block; width:20px; color:var(--puna); }
+  .lahettamatta .numero, th.lahettamatta { color:var(--koralli); }
+  .lahettamatta .numero::after { content:"•"; }
+  #paikat { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:8px; max-width:900px; }
+  .paikka { border:1px solid var(--reuna); border-radius:8px; padding:8px; display:grid; grid-template-columns:auto 1fr 1fr; gap:6px; align-items:center; }
+  .paikka b { color:var(--puna); padding:0 4px; }
+  .paikka input[type=text] { grid-column:2 / span 2; }
+  .paikka .lataa { grid-column:2; }
+  .vaihto { width:32px; height:32px; text-align:center; font-size:12px !important; padding:0 !important; }
+  .vaihto.muutettu { background:var(--koralli) !important; color:var(--tumma) !important; font-weight:700; }
+  nav { display:flex; gap:4px; border-bottom:2px solid var(--sininen); margin-bottom:14px; }
+  nav button { border-bottom:0; border-radius:8px 8px 0 0; padding:8px 18px; }
+  nav button[aria-selected=true] { background:var(--sininen); color:var(--tumma); font-weight:700; }
+  .pieni { padding:3px 8px; font-size:12px; }
+  .esi { display:inline-flex; }
+  .esi button:first-child { border-radius:6px 0 0 6px; }
+  .esi button:last-child { border-radius:0 6px 6px 0; border-left:0; color:var(--koralli); }
+</style>
+</head>
+<body>
+<header>
+  <h1>OpenMTPAV</h1>
+  <span id="tila">Looking for MIDI ports…</span>
+  <span id="portit" class="rivi"></span>
+  <button id="kumoa" disabled>Undo</button>
+  <button id="kaikki" class="paa">Send all to device</button>
+</header>
+
+<p>This view shows the last settings sent. The device cannot be read, so changes made on the front panel do not show up here.
+A coral dot next to a number: the row has not been sent in this session, or sending failed.<br>
+<strong>Sending a patch overwrites the Route by channel settings of that input.</strong></p>
+
+<nav role="tablist">
+  <button type="button" role="tab" data-sivu="sivuKytkennat">Patchbay</button>
+  <button type="button" role="tab" data-sivu="sivuVaihdot">Channel remap</button>
+</nav>
+
+<div id="sivuKytkennat" role="tabpanel">
+<section>
+  <h2>Patchbay</h2>
+  <p>Rows are inputs, columns are outputs. Click or drag. Dashed border: same name on input and output, a possible loop.</p>
+  <div class="rivi" style="margin-bottom:8px">
+    <button id="suorat">1→1, 2→2 …</button>
+    <button id="ristiin">All to all except itself</button>
+    <button id="tyhjenna">Clear</button>
+  </div>
+  <div class="vieritys"><table id="kytkennat"></table></div>
+</section>
+
+<section>
+  <h2>Channels passed by each output</h2>
+  <p>Blue channels pass through. The filter applies to everything arriving at this output. It sees channel numbers after any input remap, but before the output remap.</p>
+  <div class="vieritys"><table id="kanavat"></table></div>
+</section>
+
+</div>
+
+<div id="sivuVaihdot" role="tabpanel" hidden>
+<section>
+  <h2>Channel remap</h2>
+  <p>The column is the original channel, the box is the channel it becomes. Type a number 1–16 or use the arrow keys. Coral marks a changed channel.<br>
+  Order on the device: input remap, then the output channel filter, then output remap. To send different channels from two inputs to one output, move the unwanted ones to other channels at the input and block those at the output.</p>
+  <div class="rivi" style="margin-bottom:8px">
+    <button type="button" id="vaihtoTNappi">Inputs</button>
+    <button type="button" id="vaihtoLNappi">Outputs</button>
+  </div>
+  <div class="vieritys"><table id="vaihtoT"></table><table id="vaihtoL" hidden></table></div>
+</section>
+
+</div>
+
+<section>
+  <h2>Presets</h2>
+  <p>A preset holds the patches, channel filters and remaps. Click to apply it.</p>
+  <div class="rivi" id="esiasetukset" style="margin-bottom:8px"></div>
+  <form class="rivi" id="tallennus">
+    <input type="text" id="esinimi" placeholder="New preset name" maxlength="40">
+    <button>Save current</button>
+    <button type="button" id="vienti" class="pieni">Export to file</button>
+    <button type="button" id="tuonti" class="pieni">Import from file</button>
+    <input type="file" id="tiedosto" accept=".json" hidden>
+  </form>
+</section>
+
+<section>
+  <h2>Device setups</h2>
+  <p>The 8 Base Setups stored in the MTP AV. <strong>Save</strong> overwrites the slot with what is on the device now; rows not yet sent are sent first.
+  <strong>Load</strong> discards unsaved changes on the device. Slot contents cannot be read: the view follows a load only for slots saved from this page.</p>
+  <div id="paikat"></div>
+</section>
+
+<script>
+"use strict";
+const AVAIN = "openmtpav";
+const PAIKKA_MS = 1000;                   // tauko tallennuksen ja valinnan ympärillä (testattu 1 s)
+const VALI_MS = 15;                       // tauko peräkkäisten viestien välillä
+const LAHTOBITIT = [[0x40,0],[0x20,0],[0x10,0],[0x08,0],[0x04,0],[0x02,0],[0x01,0],[0,0x40]];
+const sarja = (n, f) => Array.from({length:n}, (_, i) => f(i));
+
+// --- Viestit ---
+function kytkentaViesti(tulo, lahdot, a = false) {
+  let m1 = 0, m2 = 0;
+  lahdot.forEach((on, i) => { if (on) { m1 |= LAHTOBITIT[i][0]; m2 |= LAHTOBITIT[i][1]; } });
+  return [0xF0,0x00,0x00,0x33,0x02,0x0A, tulo, m1, m2, a ? 0x10 : 0x00, 0xF7];
+}
+function mykistysViesti(lahto, auki) {
+  return [0xF0,0x00,0x00,0x33,0x02,0x07, lahto, ...auki.map(on => on ? 0x00 : 0x7F), 0xF7];
+}
+
+// Näytön numero 1–8 on sama kuin tavu (varmistettu paikalla 5).
+const ascii12 = t => t.normalize("NFD").replace(/[^\x20-\x7E]/g, "").slice(0, 12);
+function tallennusViesti(nro, nimi) {
+  return [0xF0,0x00,0x00,0x33,0x07,0x20,0x00,0x00, nro, 0x00, ...[...ascii12(nimi).padEnd(12)].map(c => c.charCodeAt(0)), 0xF7];
+}
+function valintaViesti(nro) { return [0xF0,0x00,0x00,0x33,0x07,0x22,0x00,0x00, nro, 0xF7]; }
+
+function vaihtoViesti(komento, portti, kanavat) {   // komento: 0x04 tulo, 0x05 lähtö
+  return [0xF0,0x00,0x00,0x33,0x02, komento, portti, ...kanavat, 0xF7];
+}
+
+// --- Tila ---
+const suorat = () => sarja(8, i => sarja(8, j => i === j));
+const kaikkiAuki = () => sarja(8, () => sarja(16, () => true));
+const ruudukko = (r, n, m, oletus) => sarja(n, i => sarja(m, j => Array.isArray(r?.[i]) ? r[i][j] === true : oletus[i][j]));
+const nimet = a => sarja(8, i => typeof a?.[i] === "string" ? a[i].slice(0, 40) : "");
+const suorina = () => sarja(8, () => sarja(16, i => i));
+const numerot = r => sarja(8, i => sarja(16, j => Number.isInteger(r?.[i]?.[j]) && r[i][j] >= 0 && r[i][j] < 16 ? r[i][j] : j));
+const LAJIT = ["kytkennat", "kanavat", "vaihtoT", "vaihtoL"];
+const ruudukot = d => ({
+  kytkennat: ruudukko(d?.kytkennat, 8, 8, suorat()), kanavat: ruudukko(d?.kanavat, 8, 16, kaikkiAuki()),
+  vaihtoT: numerot(d?.vaihtoT), vaihtoL: numerot(d?.vaihtoL)
+});
+const kopio = d => structuredClone(Object.fromEntries(LAJIT.map(l => [l, d[l]])));
+function siivoa(d) {                      // hyväksyy vain tunnetun muodon (muisti ja tuonti)
+  return {
+    tulot: nimet(d?.tulot), lahdot: nimet(d?.lahdot),
+    ...ruudukot(d),
+    esiasetukset: (Array.isArray(d?.esiasetukset) ? d.esiasetukset : [])
+      .filter(e => typeof e?.nimi === "string")
+      .map(e => ({ nimi: e.nimi.slice(0, 40), ...ruudukot(e) })),
+    paikat: sarja(8, i => {
+      const p = d?.paikat?.[i];
+      return { nimi: typeof p?.nimi === "string" ? ascii12(p.nimi) : "",
+               sisalto: p?.sisalto ? ruudukot(p.sisalto) : null };
+    }),
+    portti: typeof d?.portti === "string" ? d.portti : ""
+  };
+}
+function lataa() {
+  try { return siivoa(JSON.parse(localStorage.getItem(AVAIN))); } catch { return siivoa(null); }
+}
+let tila = lataa();
+function tallenna() {
+  try { localStorage.setItem(AVAIN, JSON.stringify(tila)); }
+  catch { ilmoita("Saving settings in the browser failed. Use export.", true); }
+}
+const lahettamatta = Object.fromEntries(LAJIT.map(l => [l, new Set(sarja(8, i => i))]));
+let edellinen = null;                     // kumoamista varten
+
+// --- MIDI ---
+let midi = null, portti = null, varoitettu = false, vapaaHetki = 0;
+function ilmoita(teksti, virhe = false) {
+  const e = document.getElementById("tila");
+  e.textContent = teksti; e.className = virhe ? "virhe" : "";
+}
+function varmista() {                     // kerran istunnossa ennen ensimmäistä kytkentäviestiä
+  if (!varoitettu) varoitettu = confirm("Sending a patch overwrites the Route by channel settings made on the front panel, for every input whose row is sent.\n\nContinue?");
+  return varoitettu;
+}
+function laheta(laji, i) {
+  const viesti = laji === "kytkennat" ? kytkentaViesti(i, tila.kytkennat[i])
+               : laji === "kanavat" ? mykistysViesti(i, tila.kanavat[i])
+               : vaihtoViesti(laji === "vaihtoT" ? 0x04 : 0x05, i, tila[laji][i]);
+  try {
+    if (!portti || portti.state !== "connected") throw new Error("No MIDI port");
+    const hetki = Math.max(performance.now(), vapaaHetki);
+    vapaaHetki = hetki + VALI_MS;
+    portti.send(viesti, hetki);
+    lahettamatta[laji].delete(i);
+    ilmoita("Sent: " + portti.name);
+    return true;
+  } catch (e) {
+    lahettamatta[laji].add(i);
+    ilmoita("Sending failed: " + e.message, true);
+    return false;
+  }
+}
+function lahetaKaikki() {
+  if (!varmista()) return;
+  let ok = true;
+  for (const laji of LAJIT) for (let i = 0; i < 8; i++) ok = laheta(laji, i) && ok;
+  if (ok) ilmoita("All sent: " + portti.name);
+  piirra();
+}
+function valitsePortit() {
+  const lahdot = [...midi.outputs.values()];
+  portti = lahdot.find(p => p.name === tila.portti)
+        || (!tila.portti && lahdot.find(p => /scarlett|18i8/i.test(p.name))) || null;
+  const alue = document.getElementById("portit");
+  alue.replaceChildren(...lahdot.map(p => {
+    const b = nappi(p.name, () => { tila.portti = p.name; tallenna(); valitsePortit(); }, "pieni" + (p === portti ? " paa" : ""));
+    return b;
+  }));
+  if (portti) ilmoita("Port: " + portti.name);
+  else ilmoita(lahdot.length ? "Choose a MIDI port" : "No MIDI ports found", true);
+}
+async function avaaMidi() {
+  try {
+    if (!navigator.requestMIDIAccess) throw new Error("the browser does not support Web MIDI");
+    midi = await navigator.requestMIDIAccess({ sysex: true });
+    midi.onstatechange = valitsePortit;
+    valitsePortit();
+  } catch (e) {
+    ilmoita("MIDI is not available: " + e.message, true);
+    document.getElementById("portit").replaceChildren(nappi("Allow MIDI", avaaMidi, "pieni"));
+  }
+}
+
+// --- Muutokset ---
+function muistaEdellinen() {
+  edellinen = JSON.stringify(kopio(tila));
+  document.getElementById("kumoa").disabled = false;
+}
+// Korvaa ruudukot ja lähettää vain muuttuneet rivit.
+function aseta(uudet) {
+  const muuttuneet = [];
+  for (const [laji, uusi] of LAJIT.map(l => [l, uudet[l]]))
+    if (uusi) for (let i = 0; i < 8; i++)
+      if (String(tila[laji][i]) !== String(uusi[i]) || lahettamatta[laji].has(i)) muuttuneet.push([laji, i, uusi[i]]);
+  if (muuttuneet.some(m => m[0] === "kytkennat") && !varmista()) return;
+  muistaEdellinen();
+  for (const [laji, i, rivi] of muuttuneet) { tila[laji][i] = [...rivi]; laheta(laji, i); }
+  tallenna(); piirra();
+}
+function asetaRuutu(laji, i, j, arvo) {
+  if (tila[laji][i][j] === arvo) return;
+  tila[laji][i][j] = arvo;
+  laheta(laji, i);
+  tallenna(); piirra();
+}
+
+// --- Kanavien vaihto ---
+function rakennaVaihdot() {
+  for (const [laji, puoli, otsikko] of [["vaihtoT", "tulot", "Input"], ["vaihtoL", "lahdot", "Output"]]) {
+    const rivit = sarja(8, i => {
+      const num = solu("span", String(i + 1)); num.className = "numero";
+      const th = solu("th", num, nimikentta(puoli, i)); th.dataset.vaihto = laji; th.dataset.i = i;
+      return solu("tr", th, ...sarja(16, j => {
+        const k = document.createElement("input");
+        k.type = "text"; k.inputMode = "numeric"; k.maxLength = 2; k.className = "vaihto";
+        k.dataset.laji = laji; k.dataset.i = i; k.dataset.j = j;
+        const vie = n => {
+          if (Number.isInteger(n) && n >= 1 && n <= 16 && n - 1 !== tila[laji][i][j]) {
+            const r = tila[laji].map(x => [...x]); r[i][j] = n - 1; aseta({ [laji]: r });
+          }
+          k.value = tila[laji][i][j] + 1;
+        };
+        k.onfocus = () => k.select();
+        k.onchange = () => vie(Number(k.value));
+        k.onkeydown = e => {
+          if (e.key === "Enter") k.blur();
+          if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); vie(tila[laji][i][j] + (e.key === "ArrowUp" ? 2 : 0)); k.select(); }
+        };
+        return solu("td", k);
+      }), solu("td", nappi("reset", () => { const r = tila[laji].map(x => [...x]); r[i] = sarja(16, j => j); aseta({ [laji]: r }); }, "pieni")));
+    });
+    const paa = solu("tr", solu("th", otsikko), ...sarja(16, j => { const th = solu("th", String(j + 1)); th.className = "num"; return th; }));
+    document.getElementById(laji).append(solu("thead", paa), solu("tbody", ...rivit));
+  }
+  const nayta = laji => {
+    for (const l of ["vaihtoT", "vaihtoL"]) {
+      document.getElementById(l).hidden = l !== laji;
+      document.getElementById(l + "Nappi").classList.toggle("paa", l === laji);
+    }
+  };
+  for (const l of ["vaihtoT", "vaihtoL"]) document.getElementById(l + "Nappi").onclick = () => nayta(l);
+  nayta("vaihtoT");
+}
+
+// --- Laitteen perusasetukset ---
+function lahetaKomento(viesti) {
+  try {
+    if (!portti || portti.state !== "connected") throw new Error("No MIDI port");
+    const hetki = Math.max(performance.now() + PAIKKA_MS, vapaaHetki + PAIKKA_MS);
+    vapaaHetki = hetki + PAIKKA_MS;
+    portti.send(viesti, hetki);
+    return true;
+  } catch (e) { ilmoita("Sending failed: " + e.message, true); return false; }
+}
+function tallennaLaitteelle(i) {
+  const nimi = ascii12(tila.paikat[i].nimi).trim() || "SETUP " + (i + 1);
+  if (!confirm(`Overwrite device setup ${i + 1} with the current settings, named "${nimi}"?\n\nThe old contents of the slot are lost for good.`)) return;
+  const puuttuvat = LAJIT.flatMap(laji => [...lahettamatta[laji]].map(r => [laji, r]));
+  if (puuttuvat.some(p => p[0] === "kytkennat") && !varmista()) return;
+  let ok = true;
+  for (const [laji, r] of puuttuvat) ok = laheta(laji, r) && ok;
+  if (ok && lahetaKomento(tallennusViesti(i + 1, nimi))) {
+    tila.paikat[i] = { nimi, sisalto: kopio(tila) };
+    ilmoita(`Save command sent for setup ${i + 1}`);
+    tallenna();
+  }
+  piirra();
+}
+function lataaLaitteelta(i) {
+  if (!confirm(`Load device setup ${i + 1}? Unsaved changes on the device are discarded.`)) return;
+  if (!lahetaKomento(valintaViesti(i + 1))) return;
+  const sisalto = tila.paikat[i].sisalto;
+  muistaEdellinen();
+  for (const laji of LAJIT) {
+    if (sisalto) { tila[laji] = structuredClone(sisalto[laji]); lahettamatta[laji].clear(); }
+    else sarja(8, r => lahettamatta[laji].add(r));
+  }
+  ilmoita(sisalto ? `Loaded setup ${i + 1}` : `Loaded setup ${i + 1}. Its contents are unknown: the view does not show them.`, !sisalto);
+  tallenna(); piirra();
+}
+function rakennaPaikat() {
+  document.getElementById("paikat").replaceChildren(...sarja(8, i => {
+    const k = document.createElement("input");
+    k.type = "text"; k.maxLength = 12; k.placeholder = "Name (12 chars)"; k.dataset.paikka = i;
+    k.oninput = () => { tila.paikat[i].nimi = k.value; tallenna(); };
+    const d = solu("div", solu("b", String(i + 1)), k, nappi("Load", () => lataaLaitteelta(i), "pieni lataa"),
+                   nappi("Save", () => tallennaLaitteelle(i), "pieni tallenna"));
+    d.className = "paikka"; return d;
+  }));
+}
+
+// --- Näkymä ---
+function nappi(teksti, toiminto, luokka = "") {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = teksti; b.className = luokka; b.onclick = toiminto;
+  return b;
+}
+function solu(tag, ...lapset) { const e = document.createElement(tag); e.append(...lapset); return e; }
+function nimikentta(puoli, i) {
+  const k = document.createElement("input");
+  k.type = "text"; k.maxLength = 40; k.dataset.puoli = puoli; k.dataset.i = i;
+  k.placeholder = (puoli === "tulot" ? "Input " : "Output ") + (i + 1);
+  k.oninput = () => { tila[puoli][i] = k.value; tallenna(); piirra(); };
+  return k;
+}
+let veto = null;                          // vedettäessä asetettava arvo
+addEventListener("pointerup", () => veto = null);
+addEventListener("pointercancel", () => veto = null);
+function ruutu(laji, i, j) {
+  const b = nappi("", null, "ruutu");
+  b.dataset.laji = laji; b.dataset.i = i; b.dataset.j = j;
+  b.onpointerdown = e => {
+    if (e.button !== 0) return;
+    if (b.hasPointerCapture(e.pointerId)) b.releasePointerCapture(e.pointerId);
+    const arvo = !tila[laji][i][j];
+    if (laji === "kytkennat" && !varmista()) return;
+    muistaEdellinen(); veto = { laji, arvo };
+    asetaRuutu(laji, i, j, arvo);
+  };
+  b.onpointerenter = e => { if (veto?.laji === laji && e.buttons & 1) asetaRuutu(laji, i, j, veto.arvo); };
+  b.onclick = e => {                      // näppäimistö; hiiri hoidetaan yllä
+    if (e.detail !== 0 || (laji === "kytkennat" && !varmista())) return;
+    muistaEdellinen(); asetaRuutu(laji, i, j, !tila[laji][i][j]);
+  };
+  return b;
+}
+function rakenna() {
+  const rivinOtsikko = (puoli, i) => {
+    const num = solu("span", String(i + 1)); num.className = "numero";
+    const th = solu("th", num, nimikentta(puoli, i)); th.dataset.rivi = puoli; th.dataset.i = i;
+    return th;
+  };
+  const kytkennat = document.getElementById("kytkennat");
+  const otsikot = solu("tr", solu("th", "Input ↓  Output →"), ...sarja(8, j => {
+    const th = solu("th", String(j + 1), document.createElement("br"), nimikentta("lahdot", j)); th.className = "num"; return th;
+  }));
+  kytkennat.append(solu("thead", otsikot), solu("tbody", ...sarja(8, i =>
+    solu("tr", rivinOtsikko("tulot", i), ...sarja(8, j => solu("td", ruutu("kytkennat", i, j)))))));
+
+  const kanavat = document.getElementById("kanavat");
+  const numerot = solu("tr", solu("th", "Output"), ...sarja(16, j => { const th = solu("th", String(j + 1)); th.className = "num"; return th; }));
+  const rajaa = (i, arvo) => { const k = tila.kanavat.map(r => [...r]); k[i].fill(arvo); aseta({ kanavat: k }); };
+  kanavat.append(solu("thead", numerot), solu("tbody", ...sarja(8, i =>
+    solu("tr", rivinOtsikko("lahdot", i), ...sarja(16, j => { const b = ruutu("kanavat", i, j); b.classList.add("kanava"); b.textContent = j + 1; return solu("td", b); }),
+      solu("td", nappi("all", () => rajaa(i, true), "pieni")), solu("td", nappi("none", () => rajaa(i, false), "pieni"))))));
+}
+function piirra() {
+  for (const b of document.querySelectorAll(".ruutu")) {
+    const { laji } = b.dataset, i = +b.dataset.i, j = +b.dataset.j, on = tila[laji][i][j];
+    b.classList.toggle("paalla", on);
+    b.setAttribute("aria-pressed", on);
+    if (laji === "kytkennat") {
+      const a = tila.tulot[i].trim().toLowerCase();
+      b.classList.toggle("silmukka", a !== "" && a === tila.lahdot[j].trim().toLowerCase());
+      b.textContent = on ? "●" : "";
+      b.title = `${tila.tulot[i] || "Input " + (i + 1)} → ${tila.lahdot[j] || "Output " + (j + 1)}`;
+    } else b.title = `${tila.lahdot[i] || "Output " + (i + 1)}, channel ${j + 1}: ${on ? "passes" : "blocked"}`;
+  }
+  for (const k of document.querySelectorAll("input[data-puoli]")) {
+    const arvo = tila[k.dataset.puoli][+k.dataset.i];
+    if (k.value !== arvo) k.value = arvo;
+  }
+  for (const k of document.querySelectorAll(".vaihto")) {
+    const { laji } = k.dataset, i = +k.dataset.i, j = +k.dataset.j, v = tila[laji][i][j];
+    k.value = v + 1;
+    k.classList.toggle("muutettu", v !== j);
+    k.title = `${laji === "vaihtoT" ? "Input" : "Output"} ${i + 1}: channel ${j + 1} becomes ${v + 1}`;
+  }
+  for (const th of document.querySelectorAll("th[data-vaihto]"))
+    th.classList.toggle("lahettamatta", lahettamatta[th.dataset.vaihto].has(+th.dataset.i));
+  for (const k of document.querySelectorAll("input[data-paikka]")) {
+    const arvo = tila.paikat[+k.dataset.paikka].nimi;
+    if (k.value !== arvo) k.value = arvo;
+  }
+  for (const th of document.querySelectorAll("th[data-rivi]"))
+    th.classList.toggle("lahettamatta", lahettamatta[th.dataset.rivi === "tulot" ? "kytkennat" : "kanavat"].has(+th.dataset.i));
+  document.getElementById("esiasetukset").replaceChildren(...tila.esiasetukset.map((e, n) => {
+    const s = solu("span",
+      nappi(e.nimi, () => aseta(e)),
+      nappi("×", () => { if (confirm(`Delete preset "${e.nimi}"?`)) { tila.esiasetukset.splice(n, 1); tallenna(); piirra(); } }));
+    s.className = "esi"; return s;
+  }));
+}
+
+// --- Napit ---
+const $ = id => document.getElementById(id);
+$("kaikki").onclick = lahetaKaikki;
+$("suorat").onclick = () => aseta({ kytkennat: suorat() });
+$("ristiin").onclick = () => aseta({ kytkennat: sarja(8, i => sarja(8, j => i !== j)) });
+$("tyhjenna").onclick = () => aseta({ kytkennat: sarja(8, () => sarja(8, () => false)) });
+$("kumoa").onclick = () => { if (edellinen) aseta(JSON.parse(edellinen)); };
+$("tallennus").onsubmit = e => {
+  e.preventDefault();
+  const nimi = $("esinimi").value.trim();
+  if (!nimi) { $("esinimi").focus(); return; }
+  const uusi = { nimi, ...kopio(tila) };
+  const vanha = tila.esiasetukset.findIndex(x => x.nimi === nimi);
+  if (vanha < 0) tila.esiasetukset.push(uusi);
+  else if (confirm(`Replace preset "${nimi}"?`)) tila.esiasetukset[vanha] = uusi;
+  else return;
+  $("esinimi").value = ""; tallenna(); piirra();
+};
+$("vienti").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(tila, null, 1)], { type: "application/json" }));
+  a.download = "openmtpav.json"; a.click();
+  URL.revokeObjectURL(a.href);
+};
+$("tuonti").onclick = () => $("tiedosto").click();
+$("tiedosto").onchange = async () => {
+  try {
+    const d = JSON.parse(await $("tiedosto").files[0].text());
+    if (!Array.isArray(d?.kytkennat)) throw new Error("the file is not an OpenMTPAV export");
+    if (confirm("Replace names, grids and presets with the file contents? Nothing is sent to the device.")) {
+      tila = siivoa(d);
+      for (const l of LAJIT) sarja(8, i => lahettamatta[l].add(i));
+      tallenna(); piirra(); if (midi) valitsePortit();
+    }
+  } catch (e) { ilmoita("Import failed: " + e.message, true); }
+  $("tiedosto").value = "";
+};
+
+for (const t of document.querySelectorAll("nav button")) t.onclick = () => {
+  for (const u of document.querySelectorAll("nav button")) {
+    u.setAttribute("aria-selected", u === t);
+    $(u.dataset.sivu).hidden = u !== t;
+  }
+};
+document.querySelector("nav button").click();
+rakenna(); rakennaVaihdot(); rakennaPaikat(); piirra(); avaaMidi();
+</script>
+</body>
+</html>
